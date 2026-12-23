@@ -8,20 +8,13 @@ The Kafka → Flink → Iceberg pattern is the modern lakehouse streaming spine 
 
 ## Architecture
 
-```
-┌──────────┐    ┌────────────────────────────────────┐    ┌──────────────┐
-│  Kafka   │───▶│  Flink DataStream Job              │───▶│   Iceberg    │
-│  topic:  │    │                                    │    │   (MinIO S3) │
-│  clicks  │    │  1. KafkaSource w/ event time      │    │              │
-│          │    │  2. Watermark: 60s bounded OOO     │    │  clicks_agg  │
-│          │    │  3. KeyBy(userId)                  │    │  ─────────── │
-│          │    │  4. TumblingWindow(1min)           │    │  window_start│
-│          │    │  5. Aggregate (count, sum_value)   │    │  user_id     │
-│          │    │  6. IcebergSink (upsert)           │    │  events      │
-│          │    │                                    │    │  total_value │
-│          │    │  RocksDB state | 10s checkpoint    │    │              │
-│          │    │  Exactly-once semantics            │    │              │
-│          │    └────────────────────────────────────┘    └──────────────┘
+```mermaid
+flowchart LR
+    kafka["Kafka<br/>topic: clicks"]
+
+    kafka --> flink["Flink DataStream Job<br/>1. KafkaSource with event time<br/>2. Watermark: 60s bounded OOO<br/>3. KeyBy(userId)<br/>4. TumblingWindow(1min)<br/>5. Aggregate (count, sum_value)<br/>6. IcebergSink (upsert)<br/>RocksDB state · 10s checkpoint<br/>Exactly-once semantics"]
+
+    flink --> iceberg["Iceberg<br/>(MinIO S3)<br/>clicks_agg<br/>window_start · user_id · events · total_value"]
 ```
 
 ## Stack
@@ -76,10 +69,14 @@ Reproducible via `bench/producer.py` — numbers above are the ones I saw; your 
 Same Kafka source. Same watermark strategy. Same key + tumble + aggregate. **Two
 sinks** off the aggregated `DataStream<RowData>`:
 
-```
-                                            ┌─▶ Iceberg (upsert)
-Kafka ─▶ watermark ─▶ keyBy ─▶ window ─▶ agg┤
-                                            └─▶ Delta Lake (append)
+```mermaid
+flowchart LR
+    kafka[Kafka] --> wm[watermark]
+    wm --> kb[keyBy]
+    kb --> win[window]
+    win --> agg[agg]
+    agg --> ice["Iceberg<br/>(upsert)"]
+    agg --> delta["Delta Lake<br/>(append)"]
 ```
 
 Checkpoints at 10s remain exactly-once end-to-end:
